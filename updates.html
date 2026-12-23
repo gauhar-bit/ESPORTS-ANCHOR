@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESPORTS ANCHOR | News, Rosters &amp; Matches</title>
+  <style>
+    :root {
+      --bg: #060d17;
+      --surface: #0d1829;
+      --surface-2: #122238;
+      --border: rgba(0, 229, 255, 0.18);
+      --accent: #00e5ff;
+      --text: #eaf4ff;
+      --muted: #8ea6c1;
+      --live: #ff4757;
+      --green: #2ed573;
+      --amber: #ffa502;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #0d233a 0%, var(--bg) 52%);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.5;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(6, 13, 23, 0.9);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .brand {
+      font-weight: 800;
+      font-size: 1rem;
+      letter-spacing: 0.6px;
+      text-decoration: none;
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .brand span { color: var(--accent); }
+
+    .back-btn {
+      font-size: 0.85rem;
+      color: var(--accent);
+      text-decoration: none;
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(0, 229, 255, 0.08);
+      white-space: nowrap;
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 20px 16px 48px;
+    }
+
+    .hero {
+      margin-bottom: 20px;
+    }
+
+    .hero h1 {
+      font-size: clamp(1.4rem, 4vw, 2rem);
+      font-weight: 800;
+      margin-bottom: 4px;
+    }
+
+    .hero p {
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding-bottom: 6px;
+      margin-bottom: 20px;
+    }
+
+    .tab-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+      padding: 9px 16px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: 0.2s ease;
+    }
+
+    .tab-btn.active {
+      background: var(--accent);
+      color: #03121c;
+      border-color: var(--accent);
+    }
+
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      transition: transform 0.18s ease, border-color 0.18s ease;
+    }
+
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(0, 229, 255, 0.45);
+    }
+
+    .card-img {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      background: var(--surface-2);
+      display: block;
+    }
+
+    .card-body {
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      flex: 1;
+    }
+
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .badge {
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: rgba(0, 229, 255, 0.14);
+      color: var(--accent);
+    }
+
+    .badge.live {
+      background: rgba(255, 71, 87, 0.18);
+      color: #ff6b78;
+      animation: pulse 1.5s infinite;
+    }
+
+    .badge.joined { background: rgba(46, 213, 115, 0.18); color: var(--green); }
+    .badge.left, .badge.benched { background: rgba(255, 71, 87, 0.18); color: #ff6b78; }
+    .badge.completed { background: rgba(142, 166, 193, 0.2); color: var(--muted); }
+    .badge.countdown { background: rgba(255, 165, 2, 0.16); color: var(--amber); }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.6; }
+    }
+
+    .card h2 {
+      font-size: 1.05rem;
+      line-height: 1.35;
+      color: var(--text);
+    }
+
+    .meta {
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+
+    .desc {
+      font-size: 0.88rem;
+      color: #c8d8ea;
+    }
+
+    .card-footer {
+      margin-top: auto;
+      padding-top: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .watch-btn {
+      display: inline-block;
+      padding: 7px 14px;
+      border-radius: 8px;
+      background: var(--accent);
+      color: #03121c;
+      font-weight: 700;
+      font-size: 0.82rem;
+      text-decoration: none;
+    }
+
+    .status-box {
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      padding: 24px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.92rem;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html"><span>ANCHOR</span> ARENA</a>
+    <a class="back-btn" href="index.html">← Live Hub</a>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <h1>Esports Updates Hub</h1>
+      <p>Upcoming matches, roster transfers aur latest esports news — live synced from CMS.</p>
+    </section>
+
+    <div class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="matches" type="button">Upcoming Matches</button>
+      <button class="tab-btn" data-tab="news" type="button">Esports News</button>
+      <button class="tab-btn" data-tab="roster" type="button">Roster Changes</button>
+    </div>
+
+    <section id="panel-matches" class="panel active">
+      <div id="matches-grid" class="grid"><div class="status-box">Loading matches...</div></div>
+    </section>
+
+    <section id="panel-news" class="panel">
+      <div id="news-grid" class="grid"><div class="status-box">Loading news...</div></div>
+    </section>
+
+    <section id="panel-roster" class="panel">
+      <div id="roster-grid" class="grid"><div class="status-box">Loading roster changes...</div></div>
+    </section>
+  </main>
+
+  <script>
+    const PROJECT_ID = '8z58zr08';
+    const DATASET = 'production';
+    const API_VERSION = 'v2024-01-01';
+    const BASE_URL = `https://${PROJECT_ID}.apicdn.sanity.io/${API_VERSION}/data/query/${DATASET}`;
+
+    const LABELS = {
+      'free-fire-max': 'Free Fire MAX',
+      'free-fire': 'Free Fire',
+      'bgmi': 'BGMI',
+      'valorant': 'Valorant',
+      'other': 'Other',
+      'tournament': 'Tournament',
+      'transfer': 'Transfer',
+      'update': 'Game Update',
+      'community': 'Community',
+      'joined': 'Joined',
+      'left': 'Left',
+      'benched': 'Benched',
+      'new-roster': 'New Roster'
+    };
+
+    const QUERIES = {
+      matches: `*[_type == "upcomingMatch"] | order(coalesce(matchDate, _createdAt) asc)[0...15]{
+        _id, title, game, teams, venue, matchDate, streamUrl, status,
+        "imageUrl": banner.asset->url
+      }`,
+      news: `*[_type == "news"] | order(coalesce(publishedAt, _createdAt) desc)[0...15]{
+        _id, title, category, summary,
+        "date": coalesce(publishedAt, _createdAt),
+        "imageUrl": coverImage.asset->url
+      }`,
+      roster: `*[_type == "rosterChange"] | order(coalesce(changeDate, _createdAt) desc)[0...15]{
+        _id, playerName, teamName, game, changeType, details,
+        "date": coalesce(changeDate, _createdAt),
+        "imageUrl": image.asset->url
+      }`
+    };
+
+    function esc(val) {
+      return String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function safeUrl(url) {
+      if (!url || typeof url !== 'string') return '';
+      try {
+        const parsed = new URL(url);
+        return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : '';
+      } catch {
+        return '';
+      }
+    }
+
+    function optImg(url) {
+      const clean = safeUrl(url);
+      if (!clean) return '';
+      return clean.includes('?') ? clean : `${clean}?w=800&auto=format&q=80`;
+    }
+
+    function prettyLabel(val) {
+      if (!val) return '';
+      return LABELS[val] || val;
+    }
+
+    function formatDate(iso) {
+      if (!iso) return 'Date TBA';
+      const d = new Date(iso);
+      if (isNaN(d.getTime())) return 'Date TBA';
+      return d.toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+        timeZone: 'Asia/Kolkata'
+      }) + ' IST';
+    }
+
+    async function fetchSanity(query) {
+      const res = await fetch(`${BASE_URL}?query=${encodeURIComponent(query)}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      return json.result || [];
+    }
+
+    function renderMatches(items) {
+      const container = document.getElementById('matches-grid');
+      if (!items.length) {
+        container.innerHTML = '<div class="status-box">No matches published yet. Add one from Sanity Studio.</div>';
+        return;
+      }
+      container.innerHTML = items.map((m) => {
+        const img = optImg(m.imageUrl);
+        const link = safeUrl(m.streamUrl);
+        let statusBadge = '';
+        if (m.status === 'live') {
+          statusBadge = '<span class="badge live">● LIVE</span>';
+        } else if (m.status === 'completed') {
+          statusBadge = '<span class="badge completed">Completed</span>';
+        } else if (m.matchDate) {
+          statusBadge = `<span class="badge countdown" data-countdown="${esc(m.matchDate)}">Soon</span>`;
+        }
+        return `
+          <article class="card">
+            ${img ? `<img class="card-img" src="${esc(img)}" alt="${esc(m.title)}" loading="lazy" />` : ''}
+            <div class="card-body">
+              <div class="badges">
+                ${m.game ? `<span class="badge">${esc(prettyLabel(m.game))}</span>` : ''}
+                ${statusBadge}
+              </div>
+              <h2>${esc(m.title)}</h2>
+              ${m.teams ? `<div class="desc"><strong>Stage / Teams:</strong> ${esc(m.teams)}</div>` : ''}
+              ${m.venue ? `<div class="meta">Venue: ${esc(m.venue)}</div>` : ''}
+              <div class="card-footer">
+                <span class="meta">${esc(formatDate(m.matchDate))}</span>
+                ${link ? `<a class="watch-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Watch Live</a>` : ''}
+              </div>
+            </div>
+          </article>`;
+      }).join('');
+      updateCountdowns();
+    }
+
+    function renderNews(items) {
+      const container = document.getElementById('news-grid');
+      if (!items.length) {
+        container.innerHTML = '<div class="status-box">No news published yet. Add one from Sanity Studio.</div>';
+        return;
+      }
+      container.innerHTML = items.map((n) => {
+        const img = optImg(n.imageUrl);
+        return `
+          <article class="card">
+            ${img ? `<img class="card-img" src="${esc(img)}" alt="${esc(n.title)}" loading="lazy" />` : ''}
+            <div class="card-body">
+              <div class="badges">
+                ${n.category ? `<span class="badge">${esc(prettyLabel(n.category))}</span>` : ''}
+              </div>
+              <h2>${esc(n.title)}</h2>
+              ${n.summary ? `<p class="desc">${esc(n.summary)}</p>` : ''}
+              <div class="card-footer">
+                <span class="meta">${esc(formatDate(n.date))}</span>
+              </div>
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    function renderRoster(items) {
+      const container = document.getElementById('roster-grid');
+      if (!items.length) {
+        container.innerHTML = '<div class="status-box">No roster updates published yet. Add one from Sanity Studio.</div>';
+        return;
+      }
+      container.innerHTML = items.map((r) => {
+        const img = optImg(r.imageUrl);
+        const typeCls = ['joined', 'left', 'benched'].includes(r.changeType) ? r.changeType : '';
+        return `
+          <article class="card">
+            ${img ? `<img class="card-img" src="${esc(img)}" alt="${esc(r.playerName)}" loading="lazy" />` : ''}
+            <div class="card-body">
+              <div class="badges">
+                ${r.changeType ? `<span class="badge ${typeCls}">${esc(prettyLabel(r.changeType))}</span>` : ''}
+                ${r.game ? `<span class="badge">${esc(prettyLabel(r.game))}</span>` : ''}
+              </div>
+              <h2>${esc(r.playerName)}</h2>
+              <div class="meta">Team: ${esc(r.teamName)}</div>
+              ${r.details ? `<p class="desc">${esc(r.details)}</p>` : ''}
+              <div class="card-footer">
+                <span class="meta">${esc(formatDate(r.date))}</span>
+              </div>
+            </div>
+          </article>`;
+      }).join('');
+    }
+
+    function updateCountdowns() {
+      const now = Date.now();
+      document.querySelectorAll('[data-countdown]').forEach((el) => {
+        const target = new Date(el.dataset.countdown).getTime();
+        if (isNaN(target)) { el.textContent = 'TBA'; return; }
+        const diff = target - now;
+        if (diff <= 0) { el.textContent = 'Started'; return; }
+        const d = Math.floor(diff / 86400000);
+        const h = Math.floor((diff % 86400000) / 3600000);
+        const m = Math.floor((diff % 3600000) / 60000);
+        const s = Math.floor((diff % 60000) / 1000);
+        el.textContent = d > 0 ? `In ${d}d ${h}h ${m}m` : `In ${h}h ${m}m ${s}s`;
+      });
+    }
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        document.getElementById(`panel-${btn.dataset.tab}`).classList.add('active');
+      });
+    });
+
+    async function loadAll() {
+      try {
+        const [matches, news, roster] = await Promise.all([
+          fetchSanity(QUERIES.matches),
+          fetchSanity(QUERIES.news),
+          fetchSanity(QUERIES.roster)
+        ]);
+        renderMatches(matches);
+        renderNews(news);
+        renderRoster(roster);
+      } catch (err) {
+        const msg = '<div class="status-box">Could not load data from Sanity. Check CORS origin &amp; ensure dataset "production" is public.</div>';
+        document.getElementById('matches-grid').innerHTML = msg;
+        document.getElementById('news-grid').innerHTML = msg;
+        document.getElementById('roster-grid').innerHTML = msg;
+      }
+    }
+
+    loadAll();
+    setInterval(updateCountdowns, 1000);
+  </script>
+</body>
+</html>
