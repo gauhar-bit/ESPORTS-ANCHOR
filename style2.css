@@ -279,3 +279,90 @@ input:focus { border-color: var(--primary); box-shadow: inset 0 0 8px rgba(0,255
 .stat-val { font-size: 16px; color: #e6edf3; font-weight: 900; margin-top: 4px; }
 .xp-bar-bg { width: 100%; height: 8px; background: rgba(255,255,255,0.1); border-radius: 4px; overflow: hidden; margin-top: 5px; }
 .xp-bar-fill { height: 100%; background: #00e676; width: 0%; transition: width 0.5s ease; }
+
+/* === LIGHT MODE CONTRAST FIX === */
+[data-theme="light"] body {
+    position: relative;
+    z-index: 0;
+}
+
+[data-theme="light"] body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    background: rgba(241, 245, 249, 0.78);
+    z-index: -1;
+    pointer-events: none;
+}
+
+[data-theme="light"] #broadcastTicker {
+    max-width: 800px;
+    margin: 8px auto 0;
+    padding: 10px 14px;
+    background: rgba(255, 255, 255, 0.9);
+    color: #0f172a;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    border-left: 3px solid var(--accent);
+    border-radius: 12px;
+    font-size: 12.5px;
+    font-weight: 700;
+}
+
+[data-theme="light"] .game-btn {
+    background: rgba(255, 255, 255, 0.9);
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.18);
+}
+
+[data-theme="light"] .game-btn.active {
+    background: var(--primary);
+    color: #ffffff;
+    border-color: var(--primary);
+    box-shadow: 0 4px 14px rgba(2, 132, 199, 0.35);
+}
+
+[data-theme="light"] .tab-btn-container {
+    background: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(15, 23, 42, 0.14);
+}
+
+[data-theme="light"] .tab-btn {
+    color: #334155;
+}
+
+[data-theme="light"] .tab-btn.active {
+    background: var(--primary);
+    color: #ffffff;
+    box-shadow: 0 4px 14px rgba(2, 132, 199, 0.35);
+}
+
+[data-theme="light"] .match-card,
+[data-theme="light"] .custom-card {
+    background: rgba(255, 255, 255, 0.9);
+    border-color: rgba(15, 23, 42, 0.12);
+}
+
+[data-theme="light"] .secondary-btn {
+    background: rgba(255, 255, 255, 0.9);
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.18);
+}
+
+[data-theme="light"] input {
+    background: rgba(255, 255, 255, 0.92);
+    color: #0f172a;
+    border-color: rgba(15, 23, 42, 0.2);
+}
+
+[data-theme="light"] .chat-input-area {
+    background: rgba(241, 245, 249, 0.95);
+}
+
+[data-theme="light"] .section-desc {
+    color: #334155;
+}
+
+[data-theme="light"] #storeItemsContainer .custom-card div[style*="color:white"] {
+    color: #0f172a !important;
+}
+
