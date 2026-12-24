@@ -696,3 +696,139 @@ document.addEventListener('click', (e) => {
         sessionBox.style.display = 'block';
     }
 });
+
+/* =========================================================
+   STEP 3A: SAFE TOAST UI, FRIENDLY AUTH ERRORS & HELPERS
+   ========================================================= */
+;(function () {
+    if (window.__anchorStep3a) return;
+    window.__anchorStep3a = true;
+
+    window.escHtml = function (val) {
+        return String(val == null ? '' : val)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    };
+
+    var toastTimer = null;
+
+    function ensureToastUI() {
+        if (!document.getElementById('ea-toast-styles')) {
+            var style = document.createElement('style');
+            style.id = 'ea-toast-styles';
+            style.textContent = [
+                '#eaToastWrap{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:99999;display:flex;justify-content:center;width:calc(100% - 32px);max-width:420px;pointer-events:none;}',
+                '#eaToastPill{pointer-events:auto;display:flex;align-items:center;gap:10px;padding:11px 16px;border-radius:12px;font-family:var(--font-main,system-ui,sans-serif);font-size:13px;font-weight:600;line-height:1.4;color:#f8fafc;background:rgba(15,23,42,0.96);border:1px solid rgba(255,255,255,0.12);border-left:3px solid #0ea5e9;box-shadow:0 12px 28px rgba(0,0,0,0.42);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);opacity:0;transform:translateY(10px);transition:opacity 0.2s ease,transform 0.2s ease;cursor:pointer;word-break:break-word;}',
+                '#eaToastPill.show{opacity:1;transform:translateY(0);}',
+                '#eaToastPill.ok{border-left-color:#10b981;}',
+                '#eaToastPill.err{border-left-color:#ef4444;}',
+                '#eaToastPill.info{border-left-color:#0ea5e9;}',
+                '[data-theme="light"] #eaToastPill{color:#0f172a;background:rgba(255,255,255,0.97);border-color:rgba(15,23,42,0.12);box-shadow:0 12px 28px rgba(15,23,42,0.14);}'
+            ].join('');
+            (document.head || document.documentElement).appendChild(style);
+        }
+
+        var wrap = document.getElementById('eaToastWrap');
+        if (!wrap && document.body) {
+            wrap = document.createElement('div');
+            wrap.id = 'eaToastWrap';
+            wrap.setAttribute('aria-live', 'polite');
+            wrap.innerHTML = '<div id="eaToastPill" role="status"></div>';
+            document.body.appendChild(wrap);
+            wrap.firstChild.addEventListener('click', function () {
+                this.classList.remove('show');
+            });
+        }
+        return document.getElementById('eaToastPill');
+    }
+
+    window.showToast = function (message, kind) {
+        var text = String(message == null ? '' : message).trim();
+        if (!text) return;
+        var pill = ensureToastUI();
+        if (!pill) return;
+        pill.textContent = text;
+        pill.className = 'show ' + (kind || 'info');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(function () {
+            pill.classList.remove('show');
+        }, 3600);
+    };
+
+    function cleanMessage(raw) {
+        var text = String(raw == null ? '' : raw).replace(/\s+/g, ' ').trim();
+        if (!text) return { text: '', kind: 'info' };
+        var lower = text.toLowerCase();
+
+        // Friendly replacements for old placeholder / robotic messages
+        if (lower.indexOf('redirecting to payment gateway') !== -1) {
+            return { text: 'Online payments are coming soon.', kind: 'info' };
+        }
+        if (lower.indexOf('verify authentication context profile mapping link') !== -1) {
+            return { text: 'Please sign in first.', kind: 'err' };
+        }
+        if (lower.indexOf('lineup cataloged dynamically') !== -1) {
+            return { text: 'Squad saved.', kind: 'ok' };
+        }
+
+        // Common Firebase Auth errors -> clean human text
+        if (lower.indexOf('auth/invalid-credential') !== -1 || lower.indexOf('auth/wrong-password') !== -1 || lower.indexOf('auth/user-not-found') !== -1 || lower.indexOf('invalid-login-credentials') !== -1) {
+            return { text: 'Incorrect email or password.', kind: 'err' };
+        }
+        if (lower.indexOf('auth/invalid-email') !== -1 || lower.indexOf('badly formatted') !== -1) {
+            return { text: 'Please enter a valid email address.', kind: 'err' };
+        }
+        if (lower.indexOf('auth/email-already-in-use') !== -1) {
+            return { text: 'This email is already registered. Try signing in.', kind: 'err' };
+        }
+        if (lower.indexOf('auth/weak-password') !== -1) {
+            return { text: 'Password must be at least 6 characters.', kind: 'err' };
+        }
+        if (lower.indexOf('auth/too-many-requests') !== -1) {
+            return { text: 'Too many attempts. Wait a minute and try again.', kind: 'err' };
+        }
+        if (lower.indexOf('auth/popup-closed-by-user') !== -1 || lower.indexOf('auth/cancelled-popup-request') !== -1) {
+            return { text: 'Google sign-in was cancelled.', kind: 'info' };
+        }
+        if (lower.indexOf('auth/network-request-failed') !== -1) {
+            return { text: 'Network error. Check your connection and try again.', kind: 'err' };
+        }
+
+        // Strip "Firebase: " prefix if any other auth message slips through
+        text = text.replace(/^Firebase:\s*/i, '');
+
+        var isErr = /\b(error|failed|invalid|wrong|denied|not found|required|missing|cannot|couldn't|unable|already in use|too many|sign in first|log in first|login first|please login|please log in|please sign in)\b/i.test(text);
+        var isOk = /\b(success|saved|verified|sent|updated|joined|copied|created|posted|redeemed)\b/i.test(text);
+
+        return { text: text, kind: isErr ? 'err' : (isOk ? 'ok' : 'info') };
+    }
+
+    function isShown(el) {
+        return !!(el && window.getComputedStyle(el).display !== 'none');
+    }
+
+    var nativeAlert = typeof window.alert === 'function' ? window.alert.bind(window) : null;
+
+    window.alert = function (raw) {
+        try {
+            var info = cleanMessage(raw);
+            if (!info.text) return;
+
+            var authView = document.getElementById('auth-view');
+            var authForm = document.getElementById('authFormBlock');
+            var authMsg = document.getElementById('authFormMsg');
+
+            if (info.kind === 'err' && authMsg && isShown(authView) && isShown(authForm)) {
+                authMsg.textContent = info.text;
+                authMsg.className = 'auth-msg err';
+                return;
+            }
+            window.showToast(info.text, info.kind);
+        } catch (e) {
+            if (nativeAlert) nativeAlert(raw);
+        }
+    };
+})();
