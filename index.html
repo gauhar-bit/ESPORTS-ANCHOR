@@ -372,6 +372,10 @@
                 <button class="primary-btn" onclick="switchPortalView('auth-view', document.getElementById('authMenuLink'))">Go to Login</button>
             </div>
 
+                        <div id="squadLoggedInBlock" style="display:none; margin-top:14px;">
+                <div class="section-heading"><i class="fa-solid fa-magnifying-glass"></i> Join Clan</div>
+            </div>
+
             <div class="custom-card inline-form">
                 <input type="text" id="searchSquadUid" placeholder="Enter Team UID (e.g. SQ-1234)">
                 <button class="primary-btn" onclick="dispatchClanJoinRequest()">Request</button>
@@ -511,9 +515,6 @@
                 </div>
             </div>
 
-            <div id="squadLoggedInBlock" style="display:none;">
-                <div class="section-heading"><i class="fa-solid fa-magnifying-glass"></i> Join Clan</div>
-            </div>
         </div>
     </main>
 
