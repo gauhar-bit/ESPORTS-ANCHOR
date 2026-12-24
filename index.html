@@ -439,47 +439,172 @@
         </div>
 
         <div id="auth-view" class="page-view">
-            <!-- AUTH FORM BLOCK (Login/Register/Google) - PRISTINE COPY FROM USER -->
-            <div id="authFormBlock" style="display:flex; flex-direction:column; align-items:center; width:100%; max-width:350px; margin: 20px auto; padding: 25px; background: linear-gradient(135deg, rgba(18,25,43,0.9), rgba(5,9,20,0.95)); border: 1px solid var(--primary-cyan); border-radius: 15px; box-shadow: 0 10px 30px rgba(0,212,255,0.15);">
-                
-                <h2 style="color: #fff; margin-bottom: 25px; font-weight: 900; letter-spacing: 1px;"><i class="fa-solid fa-user-astronaut"></i> PLAYER AUTH</h2>
-                
-                <input type="email" id="authEmail" placeholder="Enter Email Address" style="width:100%; padding: 12px 15px; margin-bottom: 15px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.6); color: #fff; font-size: 14px; outline: none;">
-                
-                <input type="password" id="authPass" placeholder="Enter Password" style="width:100%; padding: 12px 15px; margin-bottom: 20px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.6); color: #fff; font-size: 14px; outline: none;">
-                
-                <div style="display: flex; gap: 10px; width: 100%; margin-bottom: 20px;">
-                    <button style="flex: 1; padding: 12px; border-radius: 8px; font-weight: 900; font-size: 13px; background: linear-gradient(135deg, #00d4ff, #007bb5); color: #000; border: none; cursor: pointer;" onclick="processAuthAction('login')">LOGIN</button>
-                    
-                    <button style="flex: 1; padding: 12px; border-radius: 8px; font-weight: 900; font-size: 13px; background: linear-gradient(135deg, #8b5cf6, #6d28d9); color: #fff; border: none; cursor: pointer;" onclick="processAuthAction('register')">REGISTER</button>
+            <!-- AUTH FORM BLOCK -->
+            <div id="authFormBlock" class="auth-card" style="display:flex;">
+                <div class="auth-head">
+                    <h2 class="auth-title" id="authCardTitle">Sign in</h2>
+                    <p class="auth-subtitle" id="authCardSubtitle">Access squads, inbox rewards, and live predictions.</p>
                 </div>
-                
-                <div style="width: 100%; text-align: center; margin-bottom: 20px; color: #8b9bb4; font-size: 12px; font-weight: bold; position: relative;">
-                    <span style="background: #0d1323; padding: 0 10px; position: relative; z-index: 1;">OR CONNECT WITH</span>
-                    <div style="position: absolute; top: 50%; left: 0; width: 100%; height: 1px; background: rgba(255,255,255,0.1); z-index: 0;"></div>
+
+                <div class="auth-tabs" role="tablist">
+                    <button type="button" class="auth-tab active" id="authTabLogin" role="tab" aria-selected="true">Sign in</button>
+                    <button type="button" class="auth-tab" id="authTabRegister" role="tab" aria-selected="false">Create account</button>
                 </div>
-                
-                <button style="width:100%; padding: 12px; border-radius: 8px; font-weight: 900; font-size: 14px; background: #fff; color: #000; border: none; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 10px; box-shadow: 0 4px 15px rgba(255,255,255,0.1); transition: 0.2s;" onclick="loginWithGoogle()" onmouseover="this.style.transform='scale(0.98)'" onmouseout="this.style.transform='scale(1)'">
-                    <img src="https://upload.wikimedia.org/wikipedia/commons/c/c1/Google_%22G%22_logo.svg" alt="Google" style="width: 18px; height: 18px;">
-                    SIGN IN WITH GOOGLE
-                </button>
-            </div>
-            
-            <!-- AUTH WELCOME BLOCK (After Login) -->
-            <div id="authWelcomeBlock" style="display:none; flex-direction:column; align-items:center; width:100%; max-width:350px; margin: 20px auto; padding: 25px; background: linear-gradient(135deg, rgba(18,25,43,0.9), rgba(5,9,20,0.95)); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 15px; box-shadow: 0 10px 30px rgba(16, 185, 129, 0.1);">
-                
-                <h3 style="color: #10b981; margin-bottom: 20px; font-weight: 900; font-size: 16px;"><i class="fa-solid fa-circle-check"></i> Session Verified!</h3>
-                
-                <label style="color: #8b9bb4; font-size: 12px; font-weight: bold; margin-bottom: 10px; width: 100%;">Set Favorite Tracking Clan:</label>
-                <input type="text" id="userFavTeamInput" placeholder="Exact Squad Name" style="width:100%; padding: 12px 15px; margin-bottom: 15px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.1); background: rgba(0,0,0,0.6); color: #fff; font-size: 14px; outline: none;">
-                
-                <button style="width:100%; padding: 12px; border-radius: 8px; font-weight: 900; font-size: 13px; background: linear-gradient(135deg, #00d4ff, #007bb5); color: #000; border: none; cursor: pointer; margin-bottom: 10px;" onclick="commitFavPreference()">Save Rule</button>
-                
-                <button style="width:100%; padding: 12px; border-radius: 8px; font-weight: 900; font-size: 13px; background: linear-gradient(135deg, #ef4444, #dc2626); color: #fff; border: none; cursor: pointer;" onclick="terminateUserSession()">
-                    <i class="fa-solid fa-right-from-bracket"></i> Sign Out
+
+                <div class="auth-field">
+                    <label class="auth-label" for="authEmail">Email</label>
+                    <input type="email" id="authEmail" class="auth-input" placeholder="you@example.com" autocomplete="email">
+                </div>
+
+                <div class="auth-field">
+                    <div class="auth-label-row">
+                        <label class="auth-label" for="authPass">Password</label>
+                        <button type="button" class="auth-link-btn" id="authForgotBtn">Forgot password?</button>
+                    </div>
+                    <div class="auth-pass-wrap">
+                        <input type="password" id="authPass" class="auth-input" placeholder="Enter your password" autocomplete="current-password">
+                        <button type="button" class="auth-eye-btn" id="authPassToggle" aria-label="Show password">
+                            <i class="fa-regular fa-eye"></i>
+                        </button>
+                    </div>
+                </div>
+
+                <div id="authFormMsg" class="auth-msg" role="alert"></div>
+
+                <button type="button" class="auth-primary-btn" id="authSubmitBtn">Sign in</button>
+
+                <div class="auth-divider">or</div>
+
+                <button type="button" class="auth-google-btn" onclick="loginWithGoogle()">
+                    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/>
+                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                    </svg>
+                    Continue with Google
                 </button>
             </div>
 
+            <!-- AUTH WELCOME BLOCK (After Login) -->
+            <div id="authWelcomeBlock" class="auth-card" style="display:none;">
+                <span class="auth-status-pill"><i class="fa-solid fa-circle-check"></i> Account connected</span>
+                <div class="auth-head" style="margin-bottom:14px;">
+                    <h2 class="auth-title">Player profile</h2>
+                    <p class="auth-subtitle">Highlight your favorite team across match scorecards and standings.</p>
+                </div>
+
+                <div class="auth-field">
+                    <label class="auth-label" for="userFavTeamInput">Favorite team name</label>
+                    <input type="text" id="userFavTeamInput" class="auth-input" placeholder="Exact team name (e.g. TSG)">
+                </div>
+
+                <button type="button" class="auth-primary-btn" onclick="commitFavPreference()">Save team</button>
+
+                <button type="button" class="auth-danger-outline" onclick="terminateUserSession()">
+                    <i class="fa-solid fa-right-from-bracket"></i> Sign out
+                </button>
+            </div>
+
+            <script>
+                (function () {
+                    var mode = 'login';
+                    var tabLogin = document.getElementById('authTabLogin');
+                    var tabReg = document.getElementById('authTabRegister');
+                    var titleEl = document.getElementById('authCardTitle');
+                    var subEl = document.getElementById('authCardSubtitle');
+                    var submitBtn = document.getElementById('authSubmitBtn');
+                    var forgotBtn = document.getElementById('authForgotBtn');
+                    var emailInput = document.getElementById('authEmail');
+                    var passInput = document.getElementById('authPass');
+                    var eyeBtn = document.getElementById('authPassToggle');
+                    var msgBox = document.getElementById('authFormMsg');
+
+                    if (!tabLogin || !submitBtn) return;
+
+                    function setMsg(text, kind) {
+                        msgBox.textContent = text || '';
+                        msgBox.className = text ? ('auth-msg ' + kind) : 'auth-msg';
+                    }
+
+                    function setMode(next) {
+                        mode = next;
+                        var isLogin = next === 'login';
+                        tabLogin.classList.toggle('active', isLogin);
+                        tabReg.classList.toggle('active', !isLogin);
+                        tabLogin.setAttribute('aria-selected', String(isLogin));
+                        tabReg.setAttribute('aria-selected', String(!isLogin));
+                        titleEl.textContent = isLogin ? 'Sign in' : 'Create account';
+                        subEl.textContent = isLogin
+                            ? 'Access squads, inbox rewards, and live predictions.'
+                            : 'Register your player account to join squads and track scores.';
+                        submitBtn.textContent = isLogin ? 'Sign in' : 'Create account';
+                        forgotBtn.style.display = isLogin ? 'inline-block' : 'none';
+                        passInput.setAttribute('autocomplete', isLogin ? 'current-password' : 'new-password');
+                        passInput.placeholder = isLogin ? 'Enter your password' : 'Min. 6 characters';
+                        setMsg('', '');
+                    }
+
+                    function runSubmit() {
+                        var email = emailInput.value.trim();
+                        var pass = passInput.value.trim();
+                        if (!email || !pass) {
+                            setMsg('Please enter both email and password.', 'err');
+                            return;
+                        }
+                        if (mode === 'register' && pass.length < 6) {
+                            setMsg('Password must be at least 6 characters.', 'err');
+                            return;
+                        }
+                        setMsg('', '');
+                        if (typeof processAuthAction === 'function') {
+                            processAuthAction(mode);
+                        }
+                    }
+
+                    tabLogin.addEventListener('click', function () { setMode('login'); });
+                    tabReg.addEventListener('click', function () { setMode('register'); });
+                    submitBtn.addEventListener('click', runSubmit);
+
+                    emailInput.addEventListener('keydown', function (e) {
+                        if (e.key === 'Enter') passInput.focus();
+                    });
+                    passInput.addEventListener('keydown', function (e) {
+                        if (e.key === 'Enter') runSubmit();
+                    });
+
+                    eyeBtn.addEventListener('click', function () {
+                        var hidden = passInput.type === 'password';
+                        passInput.type = hidden ? 'text' : 'password';
+                        eyeBtn.setAttribute('aria-label', hidden ? 'Hide password' : 'Show password');
+                        eyeBtn.innerHTML = hidden
+                            ? '<i class="fa-regular fa-eye-slash"></i>'
+                            : '<i class="fa-regular fa-eye"></i>';
+                    });
+
+                    forgotBtn.addEventListener('click', function () {
+                        var email = emailInput.value.trim();
+                        if (!email) {
+                            setMsg('Enter your email first, then tap Forgot password.', 'err');
+                            emailInput.focus();
+                            return;
+                        }
+                        if (typeof firebase === 'undefined' || !firebase.auth) {
+                            setMsg('Auth is still loading. Try again in a moment.', 'err');
+                            return;
+                        }
+                        firebase.auth().sendPasswordResetEmail(email)
+                            .then(function () {
+                                setMsg('Password reset link sent to ' + email + '.', 'ok');
+                            })
+                            .catch(function (err) {
+                                setMsg(err && err.message ? err.message : 'Could not send reset link.', 'err');
+                            });
+                    });
+                })();
+            </script>
+
+            
             <!-- GAMER ID CARD (Stats Display) -->
             <div class="gamer-id-card" style="margin-top: 20px;">
                 <div class="profile-header">
