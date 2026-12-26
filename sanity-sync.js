@@ -4,7 +4,8 @@
   const PROJECT_ID = '8z58zr08';
   const DATASET = 'production';
   const API_VERSION = 'v2024-01-01';
-  const BASE_URL = `https://${PROJECT_ID}.apicdn.sanity.io/${API_VERSION}/data/query/${DATASET}`;
+  const API_BASE_LIVE = `https://${PROJECT_ID}.api.sanity.io/${API_VERSION}/data/query/${DATASET}`;
+  const API_BASE_CDN = `https://${PROJECT_ID}.apicdn.sanity.io/${API_VERSION}/data/query/${DATASET}`;
   const SEEN_NOTIFS_KEY = 'sanitySeenNotifs_v1';
 
   const LABELS = {
@@ -41,6 +42,13 @@
   };
 
   let countdownTimer = null;
+  let pollTimer = null;
+  let isFetching = false;
+  let lastFetchTs = 0;
+  let lastFetchMode = 'cdn';
+  let selectedMatchTourney = 'ALL';
+  let selectedOverallTourney = '';
+  const expandedMatchIds = new Set();
 
   function esc(val) {
     return String(val ?? '')
@@ -49,6 +57,19 @@
       .replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
+  }
+
+  function decodeBasic(val) {
+    return String(val ?? '')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'");
+  }
+
+  function safeText(val) {
+    return esc(decodeBasic(val));
   }
 
   function safeUrl(url) {
@@ -98,6 +119,91 @@
     }) + ' IST';
   }
 
+  function formatTimeShortIST(ts) {
+    if (!ts) return '';
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('en-IN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+      timeZone: 'Asia/Kolkata'
+    });
+  }
+
+  function notifyUser(msg, kind) {
+    if (typeof window.showToast === 'function') {
+      window.showToast(msg, kind || 'info');
+    } else {
+      alert(msg);
+    }
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(
+        () => true,
+        () => fallbackCopy(text)
+      );
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.top = '-9999px';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+
+  function matchesGameFilter(gameName, filter) {
+    const f = String(filter || 'ALL').trim().toUpperCase();
+    if (!f || f === 'ALL') return true;
+    const g = String(gameName || '').trim().toUpperCase().replace(/[-_]+/g, ' ');
+    const nf = f.replace(/[-_]+/g, ' ');
+    if (nf.includes('BGMI') || nf.includes('PUBG')) {
+      return g.includes('BGMI') || g.includes('PUBG');
+    }
+    return g.includes(nf);
+  }
+
+  function isPubgGame(gameName) {
+    const g = String(gameName || '').toUpperCase();
+    return g.includes('BGMI') || g.includes('PUBG');
+  }
+
+  function getTeamTotal(t) {
+    if (!t) return 0;
+    if (t.totalPoints !== undefined && t.totalPoints !== null && t.totalPoints !== '') {
+      const parsed = parseInt(t.totalPoints, 10);
+      if (!isNaN(parsed)) return parsed;
+    }
+    return (parseInt(t.kills, 10) || 0) + (parseInt(t.placementPoints, 10) || 0);
+  }
+
+  function compareTeams(a, b) {
+    const td = getTeamTotal(b) - getTeamTotal(a);
+    if (td !== 0) return td;
+    const aw = typeof a.wins === 'number' ? a.wins : (a.status === 'Booyah_WWCD' ? 1 : 0);
+    const bw = typeof b.wins === 'number' ? b.wins : (b.status === 'Booyah_WWCD' ? 1 : 0);
+    if (bw !== aw) return bw - aw;
+    const pd = (parseInt(b.placementPoints, 10) || 0) - (parseInt(a.placementPoints, 10) || 0);
+    if (pd !== 0) return pd;
+    const kd = (parseInt(b.kills, 10) || 0) - (parseInt(a.kills, 10) || 0);
+    if (kd !== 0) return kd;
+    return decodeBasic(a.name || '').localeCompare(decodeBasic(b.name || ''));
+  }
+
   function getSeenNotifs() {
     try {
       const raw = localStorage.getItem(SEEN_NOTIFS_KEY);
@@ -114,6 +220,18 @@
     } catch {}
     const dot = document.getElementById('sanityMailDot');
     if (dot) dot.style.display = 'none';
+  }
+
+  function hasLiveSanityMatch() {
+    return sanityData.matchCards.some((m) => String(m.status || '').toLowerCase() === 'live');
+  }
+
+  function getActiveGameFilter() {
+    return typeof activeGameFilter !== 'undefined' ? String(activeGameFilter || 'ALL') : 'ALL';
+  }
+
+  function getFavTeamLower() {
+    return typeof userFavTeam !== 'undefined' ? String(userFavTeam || '').trim().toLowerCase() : '';
   }
 
   function injectStyles() {
@@ -145,6 +263,149 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+      }
+      .ea-sync-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        padding: 8px 12px;
+        margin-bottom: 12px;
+        background: var(--card-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 12px;
+        font-size: 11.5px;
+        color: var(--text-sub);
+      }
+      .ea-sync-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-weight: 700;
+      }
+      .ea-sync-dot {
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+        background: #10b981;
+        display: inline-block;
+      }
+      .ea-sync-dot.live { background: #ef4444; box-shadow: 0 0 8px rgba(239,68,68,0.8); }
+      .ea-sync-dot.busy { background: var(--accent); }
+      .ea-filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+      .ea-filter-select {
+        flex: 1;
+        min-width: 190px;
+        background: var(--card-bg);
+        color: var(--text-main);
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        padding: 8px 12px;
+        font-size: 12.5px;
+        font-weight: 700;
+        outline: none;
+      }
+      .ea-team-cell {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        flex-wrap: wrap;
+      }
+      .ea-team-logo {
+        width: 22px;
+        height: 22px;
+        border-radius: 6px;
+        object-fit: cover;
+        background: rgba(255,255,255,0.06);
+        border: 1px solid var(--border-color);
+        flex-shrink: 0;
+      }
+      .ea-tag-pill {
+        font-size: 9.5px;
+        font-weight: 800;
+        color: var(--text-sub);
+        padding: 1px 5px;
+        border-radius: 4px;
+        border: 1px solid var(--border-color);
+      }
+      .ea-cp-badge {
+        display: inline-block;
+        padding: 2px 6px;
+        border-radius: 5px;
+        font-size: 9px;
+        font-weight: 900;
+        background: rgba(255,170,0,0.2);
+        color: var(--accent);
+        border: 1px solid rgba(255,170,0,0.5);
+        letter-spacing: 0.3px;
+        white-space: nowrap;
+      }
+      .ea-elim-badge {
+        display: inline-block;
+        padding: 2px 5px;
+        border-radius: 4px;
+        font-size: 9px;
+        font-weight: 800;
+        background: rgba(148,163,184,0.16);
+        color: var(--text-sub);
+        border: 1px solid var(--border-color);
+      }
+      .ea-champ-banner {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 10px 14px;
+        margin-bottom: 12px;
+        border-radius: 12px;
+        background: linear-gradient(135deg, rgba(255,170,0,0.24), rgba(255,85,0,0.18));
+        border: 1px solid rgba(255,170,0,0.55);
+        color: var(--accent);
+        font-size: 13px;
+        font-weight: 900;
+        text-align: center;
+      }
+      .ea-cutline-row td {
+        border-bottom: 2px dashed #10b981 !important;
+      }
+      .ea-points-details {
+        margin-top: 10px;
+        background: rgba(255,255,255,0.03);
+        border: 1px solid var(--border-color);
+        border-radius: 10px;
+        padding: 8px 11px;
+        font-size: 11.5px;
+        color: var(--text-sub);
+      }
+      .ea-points-details summary {
+        cursor: pointer;
+        font-weight: 700;
+        color: var(--text-main);
+      }
+      .ea-points-details p {
+        margin: 6px 0 0;
+        line-height: 1.5;
+        white-space: pre-wrap;
+      }
+      .ea-card-foot {
+        margin-top: 12px;
+        padding-top: 8px;
+        border-top: 1px solid var(--border-color);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+        font-size: 11px;
+        color: var(--text-sub);
       }
       .sanity-updates-grid {
         display: grid;
@@ -210,16 +471,23 @@
         color: var(--text-sub);
       }
       .sanity-mini-btn {
-        display: inline-block;
-        padding: 6px 12px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 6px 11px;
         border-radius: 8px;
         background: var(--primary);
-        color: #000;
+        color: #061018;
         font-size: 11px;
         font-weight: 800;
         text-decoration: none;
         border: none;
         cursor: pointer;
+      }
+      .sanity-mini-btn.ghost {
+        background: rgba(255,255,255,0.06);
+        color: var(--text-main);
+        border: 1px solid var(--border-color);
       }
       .sanity-head-row {
         display: flex;
@@ -293,7 +561,6 @@
   }
 
   function ensureShellElements() {
-    // Bulletin bar above #broadcastTicker
     const oldTicker = document.getElementById('broadcastTicker');
     if (oldTicker && !document.getElementById('sanityBulletinBar')) {
       const bar = document.createElement('div');
@@ -302,7 +569,6 @@
       oldTicker.parentNode.insertBefore(bar, oldTicker);
     }
 
-    // News & Updates nav button
     const navScroll = document.querySelector('.nav-scroll-container');
     if (navScroll && !document.getElementById('sanityUpdatesNavBtn')) {
       const btn = document.createElement('button');
@@ -318,7 +584,6 @@
       navScroll.appendChild(btn);
     }
 
-    // Sanity unread dot inside Inbox tab
     const inboxTab = getNavBtnByView('inbox-view');
     if (inboxTab && !document.getElementById('sanityMailDot')) {
       const dot = document.createElement('span');
@@ -330,7 +595,26 @@
       inboxTab.addEventListener('click', () => markSanityNotifsSeen());
     }
 
-    // Home Updates feed at bottom of #live-view
+    const matchesView = document.getElementById('matchesContainerView');
+    const tourList = document.getElementById('tournamentsList');
+    if (matchesView && tourList && !document.getElementById('eaSyncBar')) {
+      const syncBar = document.createElement('div');
+      syncBar.id = 'eaSyncBar';
+      syncBar.className = 'ea-sync-bar';
+      syncBar.innerHTML = `
+        <span class="ea-sync-status">
+          <span id="eaSyncDot" class="ea-sync-dot"></span>
+          <span id="eaSyncText">Loading scores...</span>
+        </span>
+        <button id="eaSyncRefreshBtn" type="button" class="sanity-mini-btn ghost">↻ Refresh</button>
+      `;
+      matchesView.insertBefore(syncBar, tourList);
+      const rBtn = document.getElementById('eaSyncRefreshBtn');
+      if (rBtn) {
+        rBtn.addEventListener('click', () => fetchAndApply(true, true));
+      }
+    }
+
     const liveView = document.getElementById('live-view');
     if (liveView && !document.getElementById('sanityUpdatesHome')) {
       const homeSec = document.createElement('section');
@@ -339,7 +623,6 @@
       liveView.appendChild(homeSec);
     }
 
-    // Dedicated #updates-view inside <main class="content">
     const main = document.querySelector('main.content');
     if (main && !document.getElementById('updates-view')) {
       const uv = document.createElement('div');
@@ -370,7 +653,6 @@
       });
     }
 
-    // Notifications block above #mailboxContainer
     const mailBox = document.getElementById('mailboxContainer');
     if (mailBox && !document.getElementById('sanityNotificationsSection')) {
       const nSec = document.createElement('div');
@@ -378,7 +660,6 @@
       mailBox.parentNode.insertBefore(nSec, mailBox);
     }
 
-    // Armory block above #storeItemsContainer
     const storeBox = document.getElementById('storeItemsContainer');
     if (storeBox && !document.getElementById('sanityStoreGrid')) {
       const sGrid = document.createElement('div');
@@ -389,13 +670,41 @@
       storeBox.parentNode.insertBefore(sGrid, storeBox);
     }
 
-    // Footer block inside <main class="content">
     if (main && !document.getElementById('sanityFooter')) {
       const foot = document.createElement('footer');
       foot.id = 'sanityFooter';
       foot.style.display = 'none';
       main.appendChild(foot);
     }
+  }
+
+  function updateSyncBar(state) {
+    const dot = document.getElementById('eaSyncDot');
+    const txt = document.getElementById('eaSyncText');
+    const btn = document.getElementById('eaSyncRefreshBtn');
+    if (!dot || !txt) return;
+
+    if (state === 'loading') {
+      dot.className = 'ea-sync-dot busy';
+      txt.textContent = 'Syncing scores...';
+      if (btn) btn.disabled = true;
+      return;
+    }
+
+    if (btn) btn.disabled = false;
+    const isLive = hasLiveSanityMatch();
+    const timeStr = lastFetchTs ? formatTimeShortIST(lastFetchTs) : '';
+    if (state === 'error') {
+      dot.className = 'ea-sync-dot busy';
+      txt.textContent = timeStr ? `Offline • Last: ${timeStr}` : 'Sync error — tap Refresh';
+      return;
+    }
+
+    dot.className = isLive ? 'ea-sync-dot live' : 'ea-sync-dot';
+    const modeTag = lastFetchMode === 'live' ? 'Live' : 'Synced';
+    txt.textContent = isLive
+      ? `LIVE auto-sync (20s)${timeStr ? ' • ' + timeStr : ''}`
+      : `${modeTag}${timeStr ? ' • ' + timeStr : ''}`;
   }
 
   function getNavBtnByView(viewId) {
@@ -422,145 +731,661 @@
     if (firstVisible) firstVisible.click();
   }
 
-  function buildSanityTeamMatches() {
-    const histAdd = {};
-    const liveAdd = {};
+  function getNormalizedMatches() {
+    const results = [];
+    const seenIds = new Set();
+
+    // 1. Sanity Match Cards (Primary Source)
     sanityData.matchCards.forEach((m) => {
-      if (!Array.isArray(m.teams) || m.teams.length === 0) return;
-      const teamsObj = {};
-      m.teams.forEach((t, i) => {
-        if (!t || !t.name) return;
-        const kills = parseInt(t.kills, 10) || 0;
-        const pp = parseInt(t.placementPoints, 10) || 0;
-        const tp = (t.totalPoints !== null && t.totalPoints !== undefined && t.totalPoints !== '')
-          ? (parseInt(t.totalPoints, 10) || 0)
-          : (kills + pp);
-        teamsObj['t' + i] = {
-          name: String(t.name),
-          kills,
-          placementPoints: pp,
-          totalPoints: tp,
-          status: t.status === 'none' ? '' : (t.status || '')
-        };
-      });
-      if (!Object.keys(teamsObj).length) return;
-      const obj = {
-        tournamentName: m.title || 'Tournament',
-        matchLabel: m.matchLabel || 'Match',
+      if (!m || !m._id) return;
+      const uid = 'sanity_' + m._id;
+      if (seenIds.has(uid)) return;
+      seenIds.add(uid);
+
+      const rawStatus = String(m.status || 'ended').toUpperCase();
+      const status = rawStatus === 'LIVE' ? 'LIVE' : (rawStatus === 'UPCOMING' ? 'UPCOMING' : 'ENDED');
+      const rawDate = m.matchDate || m.updatedAt || '';
+      const parsedTs = rawDate ? new Date(rawDate).getTime() : 0;
+
+      const teams = Array.isArray(m.teams)
+        ? m.teams
+            .filter((t) => t && ((t.name && String(t.name).trim()) || t.refName))
+            .map((t) => {
+              const name = decodeBasic((t.name && String(t.name).trim()) || t.refName || 'Team').trim();
+              const kills = parseInt(t.kills, 10) || 0;
+              const pp = parseInt(t.placementPoints, 10) || 0;
+              const tp = getTeamTotal(t);
+              const players = Array.isArray(t.players)
+                ? t.players
+                    .filter((p) => p && String(p.name || '').trim())
+                    .map((p) => ({
+                      name: decodeBasic(p.name).trim(),
+                      status: p.status === 'Elim' ? 'Elim' : 'Alive',
+                      role: decodeBasic(p.role || '').trim(),
+                      kills: parseInt(p.kills, 10) || 0,
+                      note: decodeBasic(p.note || '').trim()
+                    }))
+                : [];
+              return {
+                name,
+                refTag: decodeBasic(t.refTag || '').trim(),
+                logoUrl: safeImg(t.logoUrl, 80),
+                kills,
+                placementPoints: pp,
+                totalPoints: tp,
+                status: t.status === 'none' ? '' : (t.status || ''),
+                isEliminated: Boolean(t.isEliminated),
+                players
+              };
+            })
+        : [];
+
+      results.push({
+        uid,
+        source: 'sanity',
+        title: decodeBasic(m.title || 'Tournament').trim() || 'Tournament',
+        matchLabel: decodeBasic(m.matchLabel || 'Match').trim() || 'Match',
         gameName: String(m.game || 'FREE FIRE').toUpperCase(),
-        mapName: m.mapName || 'ALL',
-        status: String(m.status || 'ended').toUpperCase(),
-        timestamp: m.matchDate ? new Date(m.matchDate).getTime() : Date.now(),
-        teams: teamsObj
-      };
-      if (m.status === 'live') liveAdd['sanity_' + m._id] = obj;
-      else histAdd['sanity_' + m._id] = obj;
+        status,
+        isLive: status === 'LIVE',
+        isUpcoming: status === 'UPCOMING',
+        mapName: decodeBasic(m.mapName || 'TBD').trim() || 'TBD',
+        nextMatchMap: decodeBasic(m.nextMatchMap || '').trim(),
+        winnerOverride: decodeBasic(m.winner || '').trim(),
+        matchDate: m.matchDate || '',
+        timestamp: isNaN(parsedTs) ? 0 : parsedTs,
+        streamUrl: safeUrl(m.streamUrl),
+        bannerUrl: safeImg(m.imageUrl, 700),
+        format: m.format || 'normal',
+        championRushTarget: Number(m.championRushTarget) || 0,
+        championTeam: decodeBasic(m.championTeam || '').trim(),
+        qualifyTopN: Number(m.qualifyTopN) || 0,
+        pointsSystemNote: decodeBasic(m.pointsSystemNote || '').trim(),
+        teams
+      });
     });
-    return { histAdd, liveAdd };
+
+    // 2. Optional Legacy Firebase Matches (controlled via Site Controls -> hideFirebaseMatches)
+    const hideFb = Boolean(sanityData.settings && sanityData.settings.hideFirebaseMatches);
+    if (!hideFb) {
+      const fbHist = typeof globalHistoryData !== 'undefined' && globalHistoryData ? globalHistoryData : {};
+      const fbLive = typeof globalLiveMatchData !== 'undefined' && globalLiveMatchData ? globalLiveMatchData : {};
+
+      const addFb = (obj, isLiveSlot) => {
+        Object.keys(obj).forEach((key) => {
+          if (key.startsWith('sanity_')) return;
+          const m = obj[key];
+          if (!m) return;
+          const uid = (isLiveSlot ? 'fblive_' : 'fbhist_') + key;
+          if (seenIds.has(uid)) return;
+          seenIds.add(uid);
+
+          const rawTeams = Object.values(m.teams || {})
+            .filter((t) => t && t.name)
+            .map((t) => {
+              const pListRaw = Array.isArray(t.players) ? t.players : Object.values(t.players || {});
+              const players = pListRaw
+                .filter((p) => p && p.name)
+                .map((p) => ({
+                  name: decodeBasic(p.name).trim(),
+                  status: String(p.status || 'Alive').toLowerCase() === 'alive' ? 'Alive' : 'Elim',
+                  role: decodeBasic(p.role || '').trim(),
+                  kills: parseInt(p.kills, 10) || 0,
+                  note: decodeBasic(p.note || '').trim()
+                }));
+              return {
+                name: decodeBasic(t.name).trim(),
+                refTag: '',
+                logoUrl: '',
+                kills: parseInt(t.kills, 10) || 0,
+                placementPoints: parseInt(t.placementPoints, 10) || 0,
+                totalPoints: getTeamTotal(t),
+                status: t.status || '',
+                isEliminated: Boolean(t.isEliminated),
+                players
+              };
+            });
+
+          const rawStatus = String(m.status || (isLiveSlot ? 'LIVE' : 'ENDED')).toUpperCase();
+          const isLive = isLiveSlot || rawStatus === 'LIVE';
+          const isUpcoming = !isLive && rawStatus === 'UPCOMING';
+
+          results.push({
+            uid,
+            source: 'firebase',
+            title: decodeBasic(m.tournamentName || 'Tournament').trim() || 'Tournament',
+            matchLabel: decodeBasic(m.matchLabel || 'Match').trim() || 'Match',
+            gameName: String(m.gameName || 'FREE FIRE').toUpperCase(),
+            status: isLive ? 'LIVE' : (isUpcoming ? 'UPCOMING' : 'ENDED'),
+            isLive,
+            isUpcoming,
+            mapName: decodeBasic(m.mapName || 'TBD').trim() || 'TBD',
+            nextMatchMap: '',
+            winnerOverride: '',
+            matchDate: '',
+            timestamp: Number(m.timestamp) || (isLive ? Date.now() : 0),
+            streamUrl: '',
+            bannerUrl: '',
+            format: 'normal',
+            championRushTarget: 0,
+            championTeam: '',
+            qualifyTopN: 0,
+            pointsSystemNote: '',
+            teams: rawTeams
+          });
+        });
+      };
+
+      addFb(fbHist, false);
+      addFb(fbLive, true);
+    }
+
+    return results;
   }
 
-  function prependSimpleSanityMatchCards() {
+  function buildTournamentList(matches) {
+    const map = new Map();
+    matches.forEach((m) => {
+      const key = m.title.trim().toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          title: m.title,
+          count: 0,
+          hasLive: false,
+          latestTs: 0,
+          matches: []
+        });
+      }
+      const entry = map.get(key);
+      entry.count += 1;
+      if (m.isLive) entry.hasLive = true;
+      if (m.timestamp > entry.latestTs) entry.latestTs = m.timestamp;
+      entry.matches.push(m);
+    });
+
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.hasLive !== b.hasLive) return a.hasLive ? -1 : 1;
+      return b.latestTs - a.latestTs;
+    });
+  }
+
+  function renderEnhancedMatches() {
     const container = document.getElementById('tournamentsList');
     if (!container) return;
-    const filter = (typeof activeGameFilter !== 'undefined' ? activeGameFilter : 'ALL').toUpperCase();
-    const simple = sanityData.matchCards.filter((m) => {
-      if (Array.isArray(m.teams) && m.teams.length > 0) return false;
-      const g = String(m.game || 'FREE FIRE').toUpperCase();
-      return filter === 'ALL' || g.includes(filter);
+
+    const filter = getActiveGameFilter();
+    const gameMatches = getNormalizedMatches().filter((m) => matchesGameFilter(m.gameName, filter));
+    const tourneys = buildTournamentList(gameMatches);
+
+    // Ensure tournament filter dropdown above #tournamentsList
+    const matchesView = document.getElementById('matchesContainerView');
+    if (matchesView) {
+      let fBar = document.getElementById('eaMatchFilterBar');
+      if (!fBar) {
+        fBar = document.createElement('div');
+        fBar.id = 'eaMatchFilterBar';
+        fBar.className = 'ea-filter-bar';
+        matchesView.insertBefore(fBar, container);
+      }
+      if (tourneys.length <= 1) {
+        selectedMatchTourney = 'ALL';
+        fBar.style.display = 'none';
+      } else {
+        if (selectedMatchTourney !== 'ALL' && !tourneys.some((t) => t.key === selectedMatchTourney)) {
+          selectedMatchTourney = 'ALL';
+        }
+        fBar.style.display = 'flex';
+        fBar.innerHTML = `
+          <select id="eaMatchTourneySelect" class="ea-filter-select" aria-label="Filter Tournament">
+            <option value="ALL"${selectedMatchTourney === 'ALL' ? ' selected' : ''}>All Tournaments (${gameMatches.length} matches)</option>
+            ${tourneys.map((t) => `<option value="${esc(t.key)}"${selectedMatchTourney === t.key ? ' selected' : ''}>${t.hasLive ? '● LIVE — ' : ''}${esc(t.title)} (${t.count})</option>`).join('')}
+          </select>
+        `;
+        const sel = document.getElementById('eaMatchTourneySelect');
+        if (sel) {
+          sel.addEventListener('change', (e) => {
+            selectedMatchTourney = e.target.value;
+            renderEnhancedMatches();
+          });
+        }
+      }
+    }
+
+    const toRender = selectedMatchTourney === 'ALL'
+      ? gameMatches
+      : gameMatches.filter((m) => m.title.trim().toLowerCase() === selectedMatchTourney);
+
+    toRender.sort((a, b) => {
+      if (a.isLive !== b.isLive) return a.isLive ? -1 : 1;
+      return b.timestamp - a.timestamp;
     });
-    if (!simple.length) return;
 
-    if (container.textContent.includes('No match data found')) container.innerHTML = '';
+    if (toRender.length === 0) {
+      container.innerHTML = '<div class="custom-card center-text" style="width:100%;">No matches found for this filter.</div>';
+      return;
+    }
 
-    const html = simple.map((m) => {
-      const img = safeImg(m.imageUrl, 700);
-      const link = safeUrl(m.streamUrl);
-      const isLive = m.status === 'live';
-      const border = isLive ? 'border-color:#ef4444; box-shadow:0 10px 30px rgba(239,68,68,0.18);' : '';
-      const badge = isLive
-        ? '<span class="sanity-u-badge red">● LIVE</span>'
-        : (m.status === 'upcoming'
-            ? `<span class="sanity-u-badge amber" data-sanity-countdown="${esc(m.matchDate || '')}">UPCOMING</span>`
-            : '<span class="sanity-u-badge">ENDED</span>');
+    const favLower = getFavTeamLower();
+
+    container.innerHTML = toRender.map((match, idx) => {
+      const sorted = [...match.teams].sort(compareTeams);
+      const isPUBG = isPubgGame(match.gameName);
+      const placeCol = isPUBG ? 'WWCD' : 'Place';
+      const winTeam = sorted.find((t) => t.status === 'Booyah_WWCD');
+      const isOpen = expandedMatchIds.has(match.uid);
+
+      let winnerPreview = '';
+      if (!match.isUpcoming) {
+        if (match.winnerOverride) {
+          winnerPreview = `<div style="font-size:12px; color:var(--accent); margin-top:7px; font-weight:800;">🏆 ${esc(match.winnerOverride)}</div>`;
+        } else if (winTeam) {
+          winnerPreview = `<div style="font-size:12px; color:var(--accent); margin-top:7px; font-weight:800;">🏆 ${esc(winTeam.name)} ${isPUBG ? 'WWCD' : 'BOOYAH'}</div>`;
+        } else if (!match.isLive && sorted.length > 0) {
+          winnerPreview = `<div style="font-size:11.5px; color:var(--text-sub); margin-top:7px; font-weight:700;">TOP: ${esc(sorted[0].name)} (${getTeamTotal(sorted[0])} pts)</div>`;
+        }
+      }
+
+      const statusBadge = match.isLive
+        ? '<i class="fa-solid fa-circle live-dot"></i> LIVE'
+        : match.isUpcoming
+          ? `<span class="sanity-u-badge amber" data-sanity-countdown="${esc(match.matchDate || '')}">UPCOMING</span>`
+          : '<i class="fa-solid fa-clock-rotate-left"></i> ENDED';
+
+      const borderStyle = match.isLive
+        ? 'border-color: rgba(239,68,68,0.6); box-shadow: 0 8px 24px rgba(239,68,68,0.14);'
+        : match.isUpcoming
+          ? 'border-color: rgba(255,170,0,0.38);'
+          : '';
+
+      const matchBlocksHTML = sorted.map((t, tIdx) => {
+        const isFav = !!(favLower && t.name.toLowerCase() === favLower);
+        const rankMedal = tIdx === 0 ? '🥇' : tIdx === 1 ? '🥈' : tIdx === 2 ? '🥉' : tIdx + 1;
+        let rowStyle = isFav ? 'background:rgba(0,212,255,0.09);' : '';
+        if (t.isEliminated && t.status !== 'Booyah_WWCD') rowStyle += 'opacity:0.62;';
+
+        const favBadgeHTML = isFav ? '<span class="fav-badge">FAV</span>' : '';
+        const logoHTML = t.logoUrl ? `<img src="${esc(t.logoUrl)}" alt="" class="ea-team-logo" loading="lazy">` : '';
+        const showTag = t.refTag && !t.name.toUpperCase().includes(t.refTag.toUpperCase());
+        const tagHTML = showTag ? `<span class="ea-tag-pill">${esc(t.refTag)}</span>` : '';
+
+        let statusBadgeHTML = '';
+        if (t.status === 'Booyah_WWCD') {
+          statusBadgeHTML = `<span style="background:linear-gradient(135deg,#ffaa00,#ff5500);color:#000;padding:3px 7px;border-radius:6px;font-size:9.5px;font-weight:900;white-space:nowrap;">${isPUBG ? '🍗 WWCD' : '🏆 BOOYAH'}</span>`;
+          rowStyle = 'background:rgba(255,170,0,0.11);border-left:3px solid #ffaa00;';
+        } else if (t.status === 'Qualified') {
+          statusBadgeHTML = '<span style="background:rgba(16,185,129,0.15);color:#10b981;border:1px solid rgba(16,185,129,0.3);padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;white-space:nowrap;">✓ Q</span>';
+        } else if (t.status === 'Disqualified') {
+          statusBadgeHTML = '<span style="background:rgba(239,68,68,0.15);color:#ef4444;border:1px solid rgba(239,68,68,0.3);padding:2px 6px;border-radius:6px;font-size:9.5px;font-weight:700;white-space:nowrap;">✗ DQ</span>';
+          rowStyle = 'opacity:0.58;background:rgba(239,68,68,0.05);';
+        }
+        const elimHTML = (t.isEliminated && t.status !== 'Booyah_WWCD') ? '<span class="ea-elim-badge">ELIM</span>' : '';
+
+        let rosterUnitsHTML = '';
+        if (t.players.length > 0) {
+          rosterUnitsHTML = t.players.map((p) => {
+            const cls = p.status === 'Alive' ? 'alive' : 'elim';
+            const meta = [p.role, p.kills > 0 ? `${p.kills}K` : '', p.status.toUpperCase()].filter(Boolean).join(' • ');
+            return `<div class="p-unit ${cls}" title="${esc(p.note || '')}">${esc(p.name)} [${esc(meta)}]</div>`;
+          }).join('');
+        }
+
+        const bottomRule = rosterUnitsHTML ? '' : 'border-bottom:1px solid rgba(255,255,255,0.06);';
+        let html = `
+          <tr style="${rowStyle}${bottomRule}">
+            <td style="text-align:center;font-weight:800;font-size:14px;">${rankMedal}</td>
+            <td style="font-weight:700;font-size:12.5px;">
+              <div class="ea-team-cell">${logoHTML}<span>${esc(t.name)}</span>${tagHTML}${favBadgeHTML}${statusBadgeHTML}${elimHTML}</div>
+            </td>
+            <td style="text-align:center;font-weight:600;">${t.kills}</td>
+            <td style="text-align:center;">${t.placementPoints}</td>
+            <td style="text-align:center;color:var(--primary);font-weight:800;font-size:14px;">${t.totalPoints}</td>
+          </tr>
+        `;
+        if (rosterUnitsHTML) {
+          html += `
+            <tr style="${rowStyle}">
+              <td colspan="5" style="padding:4px 10px 8px;border-bottom:1px solid rgba(255,255,255,0.06);">
+                <div class="roster-dropdown-details"><div class="roster-grid-row">${rosterUnitsHTML}</div></div>
+              </td>
+            </tr>
+          `;
+        }
+        return html;
+      }).join('');
+
+      const rushPill = (match.format === 'champion_rush' && match.championRushTarget > 0)
+        ? `<span class="ea-cp-badge">RUSH ${match.championRushTarget} PTS</span>`
+        : '';
+
+      const pointsLegend = match.pointsSystemNote
+        ? `<details class="ea-points-details"><summary>Points System</summary><p>${esc(match.pointsSystemNote)}</p></details>`
+        : '';
+
+      const predictUI = match.isUpcoming
+        ? `<button class="primary-btn mt-15 ea-predict-btn" type="button" style="width:100%;background:linear-gradient(135deg,#10b981,#059669);color:#fff;" data-match="${esc(match.matchLabel)}"><i class="fa-solid fa-wand-magic-sparkles"></i> Predict Winner</button>`
+        : '';
+
+      const hasExpandable = sorted.length > 0 || Boolean(predictUI) || Boolean(pointsLegend);
+
       return `
-        <div class="match-card" style="${border}">
-          ${img ? `<img class="sanity-u-img" style="border-radius:10px; margin-bottom:10px;" src="${esc(img)}" alt="${esc(m.title)}" loading="lazy">` : ''}
-          <div style="display:flex; justify-content:space-between; gap:8px; align-items:flex-start;">
+        <div class="match-card" style="${borderStyle}">
+          ${match.bannerUrl ? `<img class="sanity-u-img" style="border-radius:10px;margin-bottom:10px;" src="${esc(match.bannerUrl)}" alt="${esc(match.title)}" loading="lazy">` : ''}
+          <div class="card-header${hasExpandable ? ' clickable ea-match-toggle' : ''}${isOpen && hasExpandable ? ' expanded' : ''}" data-details="details-${idx}" data-icon="icon-${idx}" data-uid="${esc(match.uid)}">
             <div>
-              <div class="tour-name" style="font-size:15px; font-weight:800;">
-                ${esc(m.title)} ${m.matchLabel ? `<span style="font-size:12px; color:var(--text-sub); font-weight:500;">[${esc(m.matchLabel)}]</span>` : ''}
+              <div class="tour-name">
+                ${esc(match.title)}
+                <span style="font-size:12px;color:var(--text-sub);font-weight:500;">[${esc(match.matchLabel)}]</span>
               </div>
-              <div style="font-size:12px; color:var(--text-sub); margin-top:6px; display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-                ${badge}
-                <span>Map: <strong style="color:var(--text-main);">${esc(m.mapName || 'ALL')}</strong></span>
+              <div style="font-size:11.5px;color:var(--text-sub);margin-top:8px;font-weight:600;display:flex;flex-wrap:wrap;gap:9px;align-items:center;">
+                <span>${statusBadge}</span>
+                <span>Map: <strong style="color:var(--text-main);">${esc(match.mapName)}</strong></span>
+                ${match.nextMatchMap ? `<span>Next: <strong style="color:var(--primary);">${esc(match.nextMatchMap)}</strong></span>` : ''}
+                ${rushPill}
               </div>
-              ${m.winner ? `<div style="font-size:12px; color:var(--accent); margin-top:6px; font-weight:800;">🏆 ${esc(m.winner)}</div>` : ''}
+              ${winnerPreview}
             </div>
-            <div class="badge badge-cyan">${esc(prettyLabel(m.game || 'FREE FIRE'))}</div>
+            <div style="display:flex;flex-direction:column;align-items:flex-end;gap:10px;">
+              <div class="game-badge">${esc(prettyLabel(match.gameName))}</div>
+              ${hasExpandable ? `<div class="expand-icon${isOpen ? ' open' : ''}" id="icon-${idx}"><i class="fa-solid fa-chevron-down"></i></div>` : ''}
+            </div>
           </div>
-          <div class="sanity-u-foot" style="margin-top:10px;">
-            <span>${esc(formatDateIST(m.matchDate))}</span>
-            ${link ? `<a class="sanity-mini-btn" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Watch Live</a>` : ''}
-          </div>
+
+          ${hasExpandable ? `
+            <div id="details-${idx}" style="display:${isOpen ? 'block' : 'none'};margin-top:14px;">
+              ${sorted.length > 0 ? `
+                <div class="table-responsive">
+                  <table class="score-table">
+                    <thead>
+                      <tr>
+                        <th style="width:9%;text-align:center;">#</th>
+                        <th>Team</th>
+                        <th style="text-align:center;">Kills</th>
+                        <th style="text-align:center;">${placeCol}</th>
+                        <th style="text-align:center;">Pts</th>
+                      </tr>
+                    </thead>
+                    <tbody>${matchBlocksHTML}</tbody>
+                  </table>
+                </div>
+              ` : '<div class="sanity-empty">Teams will appear here once scoring begins.</div>'}
+              ${pointsLegend}
+              ${predictUI}
+            </div>
+          ` : ''}
+
+          ${(match.matchDate || match.streamUrl) ? `
+            <div class="ea-card-foot">
+              <span>${match.matchDate ? esc(formatDateIST(match.matchDate)) : ''}</span>
+              ${match.streamUrl ? `<a class="sanity-mini-btn" href="${esc(match.streamUrl)}" target="_blank" rel="noopener noreferrer">Watch Live</a>` : ''}
+            </div>
+          ` : ''}
         </div>
       `;
     }).join('');
 
-    container.insertAdjacentHTML('afterbegin', html);
+    container.querySelectorAll('.ea-match-toggle').forEach((hdr) => {
+      hdr.addEventListener('click', () => {
+        const dId = hdr.dataset.details;
+        const iId = hdr.dataset.icon;
+        const uid = hdr.dataset.uid;
+        if (typeof window.toggleMatchDetails === 'function') {
+          window.toggleMatchDetails(dId, iId, hdr);
+        } else {
+          const dEl = document.getElementById(dId);
+          const icEl = document.getElementById(iId);
+          if (!dEl) return;
+          const opening = dEl.style.display === 'none' || !dEl.style.display;
+          dEl.style.display = opening ? 'block' : 'none';
+          if (icEl) icEl.classList.toggle('open', opening);
+          hdr.classList.toggle('expanded', opening);
+        }
+        const dNow = document.getElementById(dId);
+        if (dNow && dNow.style.display !== 'none') expandedMatchIds.add(uid);
+        else expandedMatchIds.delete(uid);
+      });
+    });
+
+    container.querySelectorAll('.ea-predict-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (typeof window.submitPrediction === 'function') {
+          window.submitPrediction(btn.dataset.match || 'Match');
+        }
+      });
+    });
+
+    updateCountdowns();
+  }
+
+  function renderEnhancedOverall() {
+    const container = document.getElementById('overallStandingsBlock');
+    if (!container) return;
+
+    const filter = getActiveGameFilter();
+    const gameMatches = getNormalizedMatches().filter((m) => matchesGameFilter(m.gameName, filter));
+    const tourneys = buildTournamentList(gameMatches);
+
+    if (tourneys.length === 0) {
+      container.innerHTML = '<div class="custom-card center-text">No overall standings available yet.</div>';
+      return;
+    }
+
+    // Default to active LIVE tournament, else newest — never mix tournaments by default
+    const validSelection =
+      selectedOverallTourney === '__ALL__' ||
+      tourneys.some((t) => t.key === selectedOverallTourney);
+    if (!validSelection) {
+      const withScores = tourneys.filter((t) =>
+        t.matches.some((m) => m.teams.some((tm) => getTeamTotal(tm) > 0) || !m.isUpcoming)
+      );
+      selectedOverallTourney = (withScores[0] || tourneys[0]).key;
+    }
+
+    const chosenMatches = selectedOverallTourney === '__ALL__'
+      ? gameMatches
+      : (tourneys.find((t) => t.key === selectedOverallTourney)?.matches || []);
+
+    const aggregated = {};
+    const seenMatches = new Set();
+    let format = 'normal';
+    let rushTarget = 0;
+    let championTeam = '';
+    let qualifyTopN = 0;
+    let pointsSystemNote = '';
+    let countedMatches = 0;
+    let hasLiveIncluded = false;
+
+    chosenMatches.forEach((m) => {
+      if (seenMatches.has(m.uid)) return;
+      seenMatches.add(m.uid);
+
+      if (selectedOverallTourney !== '__ALL__') {
+        if (m.format === 'champion_rush') format = 'champion_rush';
+        if (m.championRushTarget > 0) rushTarget = m.championRushTarget;
+        if (m.championTeam) championTeam = m.championTeam;
+        if (m.qualifyTopN > 0) qualifyTopN = m.qualifyTopN;
+        if (m.pointsSystemNote && !pointsSystemNote) pointsSystemNote = m.pointsSystemNote;
+      }
+
+      if (!m.teams.length) return;
+      const hasPts = m.teams.some((t) => getTeamTotal(t) > 0);
+      if (m.isUpcoming && !hasPts) return;
+
+      countedMatches += 1;
+      if (m.isLive) hasLiveIncluded = true;
+
+      const seenTeams = new Set();
+      m.teams.forEach((t) => {
+        const key = t.name.toUpperCase();
+        if (!aggregated[key]) {
+          aggregated[key] = {
+            name: t.name,
+            refTag: t.refTag || '',
+            logoUrl: t.logoUrl || '',
+            mp: 0,
+            wins: 0,
+            kills: 0,
+            placementPoints: 0,
+            totalPoints: 0
+          };
+        } else {
+          if (!aggregated[key].logoUrl && t.logoUrl) aggregated[key].logoUrl = t.logoUrl;
+          if (!aggregated[key].refTag && t.refTag) aggregated[key].refTag = t.refTag;
+        }
+        if (!seenTeams.has(key)) {
+          aggregated[key].mp += 1;
+          seenTeams.add(key);
+        }
+        if (t.status === 'Booyah_WWCD') aggregated[key].wins += 1;
+        aggregated[key].kills += t.kills;
+        aggregated[key].placementPoints += t.placementPoints;
+        aggregated[key].totalPoints += t.totalPoints;
+      });
+    });
+
+    const sorted = Object.values(aggregated).sort(compareTeams);
+    const activeTourneyTitle = selectedOverallTourney === '__ALL__'
+      ? `All Tournaments (${tourneys.length})`
+      : (tourneys.find((t) => t.key === selectedOverallTourney)?.title || 'Tournament');
+
+    const winLabel = filter === 'ALL' ? 'Wins' : (isPubgGame(filter) ? 'WWCD' : 'Booyah');
+    const favLower = getFavTeamLower();
+
+    const selectorHTML = `
+      <div class="ea-filter-bar">
+        <select id="eaOverallTourneySelect" class="ea-filter-select" aria-label="Select Tournament">
+          ${tourneys.map((t) => `<option value="${esc(t.key)}"${selectedOverallTourney === t.key ? ' selected' : ''}>${t.hasLive ? '● LIVE — ' : ''}${esc(t.title)} (${t.count}m)</option>`).join('')}
+          ${tourneys.length > 1 ? `<option value="__ALL__"${selectedOverallTourney === '__ALL__' ? ' selected' : ''}>All Tournaments (Combined)</option>` : ''}
+        </select>
+        ${sorted.length > 0 ? '<button id="eaCopyOverallBtn" type="button" class="sanity-mini-btn ghost">Copy Update</button>' : ''}
+      </div>
+    `;
+
+    if (sorted.length === 0) {
+      container.innerHTML = `${selectorHTML}<div class="custom-card center-text">Is tournament ke liye abhi overall points nahi hain.</div>`;
+      bindOverallControls(activeTourneyTitle, sorted, winLabel, format, rushTarget, championTeam);
+      return;
+    }
+
+    const rowHTML = sorted.map((t, i) => {
+      const isFav = !!(favLower && t.name.toLowerCase() === favLower);
+      const rank = i === 0 ? '🏆' : i === 1 ? '🥈' : i === 2 ? '🥉' : i + 1;
+      const isCP = format === 'champion_rush' && rushTarget > 0 && t.totalPoints >= rushTarget;
+      const isCut = qualifyTopN > 0 && i + 1 === qualifyTopN;
+      const rowCls = isCut ? ' class="ea-cutline-row"' : '';
+      const hl = isFav ? 'background:rgba(0,212,255,0.09);' : '';
+      const logoHTML = t.logoUrl ? `<img src="${esc(t.logoUrl)}" alt="" class="ea-team-logo" loading="lazy">` : '';
+      const cpHTML = isCP ? '<span class="ea-cp-badge">CP</span>' : '';
+      const favHTML = isFav ? '<span class="fav-badge">FAV</span>' : '';
+
+      return `
+        <tr${rowCls} style="${hl}border-bottom:1px solid rgba(255,255,255,0.05);">
+          <td style="text-align:center;font-weight:800;font-size:14px;">${rank}</td>
+          <td style="font-weight:700;font-size:12.5px;">
+            <div class="ea-team-cell">${logoHTML}<span>${esc(t.name)}</span>${favHTML}${cpHTML}</div>
+          </td>
+          <td style="text-align:center;color:var(--text-sub);font-weight:600;">${t.mp}</td>
+          <td style="text-align:center;color:var(--accent);font-weight:700;">${t.wins}</td>
+          <td style="text-align:center;font-weight:600;">${t.kills}</td>
+          <td style="text-align:center;">${t.placementPoints}</td>
+          <td style="text-align:center;color:var(--accent);font-weight:800;font-size:15px;">${t.totalPoints}</td>
+        </tr>
+      `;
+    }).join('');
+
+    const rushNote = (format === 'champion_rush' && rushTarget > 0)
+      ? `<span class="ea-cp-badge" style="margin-left:6px;">CHAMPION RUSH • ${rushTarget} PTS</span>`
+      : '';
+
+    const champHTML = championTeam
+      ? `<div class="ea-champ-banner">🏆 CHAMPION: ${esc(championTeam)}</div>`
+      : '';
+
+    const cutNote = qualifyTopN > 0
+      ? `<span style="color:#10b981;font-weight:700;"> • Green dashed line = Top ${qualifyTopN} Qualify</span>`
+      : '';
+
+    const pointsHTML = pointsSystemNote
+      ? `<details class="ea-points-details"><summary>Points System</summary><p>${esc(pointsSystemNote)}</p></details>`
+      : '';
+
+    container.innerHTML = `
+      ${selectorHTML}
+      <div class="custom-card" style="border-color:rgba(255,170,0,0.45);box-shadow:0 8px 26px rgba(255,170,0,0.12);">
+        ${champHTML}
+        <div class="card-header" style="margin-bottom:12px;">
+          <div class="tour-name">
+            ${esc(activeTourneyTitle)}
+            <br>
+            <span style="font-size:11px;color:var(--accent);margin-top:4px;display:inline-flex;align-items:center;flex-wrap:wrap;gap:6px;letter-spacing:0.3px;">
+              ${hasLiveIncluded ? '<i class="fa-solid fa-circle live-dot"></i> LIVE' : ''} OVERALL STANDINGS (${countedMatches}M) ${rushNote}
+            </span>
+          </div>
+          <div class="game-badge" style="background:rgba(255,170,0,0.16);color:var(--accent);border-color:rgba(255,170,0,0.4);">${esc(filter)}</div>
+        </div>
+        <div class="table-responsive">
+          <table class="score-table" style="min-width:390px;">
+            <thead>
+              <tr>
+                <th style="width:9%;text-align:center;">#</th>
+                <th>Team</th>
+                <th style="text-align:center;">MP</th>
+                <th style="text-align:center;">${winLabel}</th>
+                <th style="text-align:center;">Kills</th>
+                <th style="text-align:center;">Place</th>
+                <th style="text-align:center;">Pts</th>
+              </tr>
+            </thead>
+            <tbody>${rowHTML}</tbody>
+          </table>
+        </div>
+        <div style="font-size:10.5px;color:var(--text-sub);margin-top:10px;line-height:1.45;">
+          Tie-breaker: Total Pts → ${winLabel} → Place Pts → Kills${cutNote}
+        </div>
+        ${pointsHTML}
+      </div>
+    `;
+
+    bindOverallControls(activeTourneyTitle, sorted, winLabel, format, rushTarget, championTeam);
+  }
+
+  function bindOverallControls(title, rows, winLabel, format, rushTarget, championTeam) {
+    const sel = document.getElementById('eaOverallTourneySelect');
+    if (sel) {
+      sel.addEventListener('change', (e) => {
+        selectedOverallTourney = e.target.value;
+        renderEnhancedOverall();
+      });
+    }
+    const copyBtn = document.getElementById('eaCopyOverallBtn');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        const lines = [`*${title} — Overall Standings*`];
+        if (championTeam) lines.push(`Champion: ${championTeam}`);
+        if (format === 'champion_rush' && rushTarget > 0) {
+          lines.push(`Format: Champion Rush (${rushTarget} pts target)`);
+        }
+        lines.push('');
+        rows.forEach((r, i) => {
+          const cp = format === 'champion_rush' && rushTarget > 0 && r.totalPoints >= rushTarget ? ' [CP]' : '';
+          lines.push(`#${i + 1} ${r.name}${cp} — ${r.totalPoints} pts (${r.kills}K | ${r.wins} ${winLabel})`);
+        });
+        const ok = await copyText(lines.join('\n'));
+        notifyUser(ok ? 'Standings copied for WhatsApp/Telegram.' : 'Copy failed.', ok ? 'ok' : 'err');
+      });
+    }
   }
 
   function wrapRenderFunctions() {
     if (window.__sanityWrapped) return;
     window.__sanityWrapped = true;
 
-    const origMatches = typeof window.renderSwipeableMatches === 'function' ? window.renderSwipeableMatches : null;
-    const origOverall = typeof window.renderInstantOverall === 'function' ? window.renderInstantOverall : null;
-
-    if (origMatches) {
-      window.renderSwipeableMatches = function () {
-        const { histAdd, liveAdd } = buildSanityTeamMatches();
-        const hideFb = Boolean(sanityData.settings && sanityData.settings.hideFirebaseMatches);
-        const hasGlobals = typeof globalHistoryData !== 'undefined' && typeof globalLiveMatchData !== 'undefined';
-        if (hasGlobals) {
-          const savedHist = globalHistoryData;
-          const savedLive = globalLiveMatchData;
-          try {
-            globalHistoryData = hideFb ? { ...histAdd } : { ...(savedHist || {}), ...histAdd };
-            globalLiveMatchData = hideFb ? { ...liveAdd } : { ...(savedLive || {}), ...liveAdd };
-            origMatches();
-          } finally {
-            globalHistoryData = savedHist;
-            globalLiveMatchData = savedLive;
-          }
-        } else {
-          origMatches();
-        }
-        prependSimpleSanityMatchCards();
-        updateCountdowns();
-      };
-    }
-
-    if (origOverall) {
-      window.renderInstantOverall = function () {
-        const { histAdd, liveAdd } = buildSanityTeamMatches();
-        const hideFb = Boolean(sanityData.settings && sanityData.settings.hideFirebaseMatches);
-        const hasGlobals = typeof globalHistoryData !== 'undefined' && typeof globalLiveMatchData !== 'undefined';
-        if (hasGlobals) {
-          const savedHist = globalHistoryData;
-          const savedLive = globalLiveMatchData;
-          try {
-            globalHistoryData = hideFb ? { ...histAdd } : { ...(savedHist || {}), ...histAdd };
-            globalLiveMatchData = hideFb ? { ...liveAdd } : { ...(savedLive || {}), ...liveAdd };
-            origOverall();
-          } finally {
-            globalHistoryData = savedHist;
-            globalLiveMatchData = savedLive;
-          }
-        } else {
-          origOverall();
-        }
-      };
-    }
+    window.renderSwipeableMatches = function () {
+      renderEnhancedMatches();
+    };
+    window.renderInstantOverall = function () {
+      renderEnhancedOverall();
+    };
   }
 
   function applyThemeAndBrand(s) {
@@ -600,13 +1425,13 @@
     if (!navScroll) return;
 
     const configs = [
-      {view: 'live-view', show: s?.showNavLive, label: s?.labelNavLive, order: s?.orderNavLive ?? 1, icon: 'fa-solid fa-satellite-dish', def: 'Live Hub'},
-      {view: 'updates-view', show: s?.showNavUpdates, label: s?.labelNavUpdates, order: s?.orderNavUpdates ?? 2, icon: 'fa-solid fa-newspaper', def: 'Updates'},
-      {view: 'squad-view', show: s?.showNavSquads, label: s?.labelNavSquads, order: s?.orderNavSquads ?? 3, icon: 'fa-solid fa-users-viewfinder', def: 'Squads'},
-      {view: 'chat-view', show: s?.showNavChat, label: s?.labelNavChat, order: s?.orderNavChat ?? 4, icon: 'fa-solid fa-comments', def: 'Drop Chat'},
-      {view: 'store-view', show: s?.showNavStore, label: s?.labelNavStore, order: s?.orderNavStore ?? 5, icon: 'fa-solid fa-store', def: 'Armory'},
-      {view: 'inbox-view', show: s?.showNavInbox, label: s?.labelNavInbox, order: s?.orderNavInbox ?? 6, icon: 'fa-solid fa-envelope', def: 'Inbox'},
-      {view: 'auth-view', show: s?.showNavAuth, label: s?.labelNavAuth, order: s?.orderNavAuth ?? 7, icon: 'fa-solid fa-user-lock', def: 'Login', skipLoggedIn: true}
+      {view: 'live-view', show: s?.showNavLive, label: s?.labelNavLive, order: s?.orderNavLive ?? 1, icon: 'fa-solid fa-satellite-dish'},
+      {view: 'updates-view', show: s?.showNavUpdates, label: s?.labelNavUpdates, order: s?.orderNavUpdates ?? 2, icon: 'fa-solid fa-newspaper'},
+      {view: 'squad-view', show: s?.showNavSquads, label: s?.labelNavSquads, order: s?.orderNavSquads ?? 3, icon: 'fa-solid fa-users-viewfinder'},
+      {view: 'chat-view', show: s?.showNavChat, label: s?.labelNavChat, order: s?.orderNavChat ?? 4, icon: 'fa-solid fa-comments'},
+      {view: 'store-view', show: s?.showNavStore, label: s?.labelNavStore, order: s?.orderNavStore ?? 5, icon: 'fa-solid fa-store'},
+      {view: 'inbox-view', show: s?.showNavInbox, label: s?.labelNavInbox, order: s?.orderNavInbox ?? 6, icon: 'fa-solid fa-envelope'},
+      {view: 'auth-view', show: s?.showNavAuth, label: s?.labelNavAuth, order: s?.orderNavAuth ?? 7, icon: 'fa-solid fa-user-lock', skipLoggedIn: true}
     ];
 
     configs.forEach((cfg) => {
@@ -676,7 +1501,6 @@
       }
     }
 
-    // View switcher tabs
     const matchBtn = document.getElementById('btnActiveTab');
     const overallBtn = document.getElementById('btnOverallTab');
     const tabBox = matchBtn ? matchBtn.parentElement : null;
@@ -700,7 +1524,6 @@
       }
     }
 
-    // Squads, Chat, Profile sub-blocks
     const joinBox = document.querySelector('#squad-view .inline-form');
     if (joinBox) joinBox.classList.toggle('sanity-hide', s.showSquadJoinByUid === false);
     const createBox = document.getElementById('createSquadConsole');
@@ -712,11 +1535,9 @@
     const gamerCard = document.querySelector('.gamer-id-card');
     if (gamerCard) gamerCard.classList.toggle('sanity-hide', s.showGamerIdCard === false);
 
-    // Hide old Firebase store if requested
     const fbStore = document.getElementById('storeItemsContainer');
     if (fbStore) fbStore.classList.toggle('sanity-hide', s.hideFirebaseStore === true);
 
-    // Footer & social pills
     const foot = document.getElementById('sanityFooter');
     if (foot) {
       const socials = [
@@ -823,22 +1644,28 @@
       return `
         <div class="custom-card center-text" style="position:relative;">
           ${isPrem ? `<div style="position:absolute; top:10px; right:10px; font-size:10px; font-weight:bold; background:var(--accent); color:#000; padding:2px 6px; border-radius:4px;">${esc(String(item.rarity).toUpperCase())}</div>` : ''}
-          ${img ? `<img src="${esc(img)}" alt="${esc(item.name)}" style="width:80px; height:80px; object-fit:contain; margin-bottom:10px; border-radius:8px;" loading="lazy">` : ''}
-          <div style="font-size:13px; font-weight:700; color:var(--text-main);">${esc(item.name)}</div>
-          ${item.description ? `<div style="font-size:11px; color:var(--text-sub); margin-top:4px;">${esc(item.description)}</div>` : ''}
+          ${img ? `<img src="${esc(img)}" alt="${safeText(item.name)}" style="width:80px; height:80px; object-fit:contain; margin-bottom:10px; border-radius:8px;" loading="lazy">` : ''}
+          <div style="font-size:13px; font-weight:700; color:var(--text-main);">${safeText(item.name)}</div>
+          ${item.description ? `<div style="font-size:11px; color:var(--text-sub); margin-top:4px;">${safeText(item.description)}</div>` : ''}
           ${price > 0
-            ? `<div style="color:var(--accent); font-weight:bold; font-size:13px; margin-top:5px;">🪙 ${esc(price)} Rs</div>`
+            ? `<div style="color:var(--accent); font-weight:bold; font-size:13px; margin-top:5px;">₹ ${esc(price)}</div>`
             : `<div style="color:#10b981; font-weight:bold; font-size:13px; margin-top:5px;">FREE</div>`}
           ${link
             ? `<a class="primary-btn mt-10" style="display:block; width:100%; font-size:11px; padding:10px; text-decoration:none;" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Get Item</a>`
-            : `<button class="primary-btn mt-10" style="width:100%; font-size:11px; padding:10px;" type="button" onclick="alert(${JSON.stringify(String(item.name || 'Item') + ' — Admin se Inbox me claim karein.')})">View</button>`}
+            : `<button class="primary-btn mt-10 ea-armory-view" style="width:100%; font-size:11px; padding:10px;" type="button" data-item-name="${safeText(item.name || 'Item')}">View</button>`}
         </div>
       `;
     }).join('');
+
+    grid.querySelectorAll('.ea-armory-view').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        notifyUser(`${btn.dataset.itemName || 'Item'} — Claim details will appear in your Inbox.`, 'info');
+      });
+    });
   }
 
   function newsCardHTML(n) {
-    const img = safeImg(n.imageUrl, 800);
+    const img = safeImg(n.imageUrl, 700);
     return `
       <article class="sanity-u-card">
         ${img ? `<img class="sanity-u-img" src="${esc(img)}" alt="${esc(n.title)}" loading="lazy">` : ''}
@@ -855,7 +1682,7 @@
   }
 
   function upcomingCardHTML(m) {
-    const img = safeImg(m.imageUrl, 800);
+    const img = safeImg(m.imageUrl, 700);
     const link = safeUrl(m.streamUrl);
     let badge = '';
     if (m.status === 'live') badge = '<span class="sanity-u-badge red">● LIVE</span>';
@@ -871,6 +1698,7 @@
           </div>
           <div class="sanity-u-title">${esc(m.title)}</div>
           ${m.teams ? `<div class="sanity-u-text"><strong>Teams / Stage:</strong> ${esc(m.teams)}</div>` : ''}
+          ${m.mapName ? `<div class="sanity-u-text"><strong>Map:</strong> ${esc(m.mapName)}</div>` : ''}
           ${m.venue ? `<div class="sanity-u-text">Venue: ${esc(m.venue)}</div>` : ''}
           <div class="sanity-u-foot">
             <span>${esc(formatDateIST(m.matchDate))}</span>
@@ -882,7 +1710,7 @@
   }
 
   function rosterCardHTML(r) {
-    const img = safeImg(r.imageUrl, 800);
+    const img = safeImg(r.imageUrl, 700);
     const cls = r.changeType === 'joined' ? 'green' : ((r.changeType === 'left' || r.changeType === 'benched') ? 'red' : '');
     return `
       <article class="sanity-u-card">
@@ -1004,10 +1832,19 @@
         _id, title, message, type, redeemCode, actionUrl,
         "date": coalesce(sentAt, _createdAt)
       },
-      "matchCards": *[_type == "matchCard"] | order(matchDate desc, _createdAt desc)[0...30]{
-        _id, title, matchLabel, game, status, mapName, winner, matchDate, streamUrl,
+      "matchCards": *[_type == "matchCard" && !(_id in path("drafts.**"))] | order(matchDate desc, _updatedAt desc)[0...150]{
+        _id, title, matchLabel, game, status, mapName, nextMatchMap, winner, matchDate, streamUrl,
+        isLocked, format, championRushTarget, championTeam, qualifyTopN, pointsSystemNote,
+        "updatedAt": _updatedAt,
         "imageUrl": banner.asset->url,
-        teams[]{ name, kills, placementPoints, totalPoints, status }
+        teams[]{
+          name,
+          "refName": teamRef->name,
+          "refTag": teamRef->tag,
+          "logoUrl": teamRef->logo.asset->url,
+          kills, placementPoints, totalPoints, status, isEliminated,
+          players[]{ name, status, role, kills, note }
+        }
       },
       "news": *[_type == "news"] | order(publishedAt desc, _createdAt desc)[0...20]{
         _id, title, category, summary,
@@ -1015,7 +1852,7 @@
         "imageUrl": coverImage.asset->url
       },
       "upcomingMatches": *[_type == "upcomingMatch"] | order(matchDate asc, _createdAt desc)[0...20]{
-        _id, title, game, teams, venue, matchDate, streamUrl, status,
+        _id, title, game, teams, venue, mapName, matchDate, streamUrl, status,
         "imageUrl": banner.asset->url
       },
       "rosterChanges": *[_type == "rosterChange"] | order(changeDate desc, _createdAt desc)[0...20]{
@@ -1030,12 +1867,46 @@
     }`.replace(/\s+/g, ' ').trim();
   }
 
-  async function fetchAndApply() {
+  async function fetchQuery(useFreshApi) {
+    const q = encodeURIComponent(buildGroqQuery());
+    const bust = useFreshApi ? `&_t=${Date.now()}` : '';
+    const primaryUrl = `${useFreshApi ? API_BASE_LIVE : API_BASE_CDN}?query=${q}${bust}`;
+
     try {
-      const q = encodeURIComponent(buildGroqQuery());
-      const res = await fetch(`${BASE_URL}?query=${q}`, { cache: 'no-store' });
+      const res = await fetch(primaryUrl, { cache: 'no-store' });
       if (!res.ok) throw new Error(`Sanity HTTP ${res.status}`);
-      const json = await res.json();
+      lastFetchMode = useFreshApi ? 'live' : 'cdn';
+      return await res.json();
+    } catch (err) {
+      if (useFreshApi) {
+        const resFallback = await fetch(`${API_BASE_CDN}?query=${q}`, { cache: 'no-store' });
+        if (!resFallback.ok) throw err;
+        lastFetchMode = 'cdn';
+        return await resFallback.json();
+      }
+      throw err;
+    }
+  }
+
+  function scheduleNextPoll() {
+    if (pollTimer) clearTimeout(pollTimer);
+    const delay = hasLiveSanityMatch() ? 20000 : 90000;
+    pollTimer = setTimeout(() => {
+      if (document.hidden) {
+        scheduleNextPoll();
+        return;
+      }
+      fetchAndApply(hasLiveSanityMatch(), false);
+    }, delay);
+  }
+
+  async function fetchAndApply(useFreshApi, showFeedback) {
+    if (isFetching) return;
+    isFetching = true;
+    updateSyncBar('loading');
+
+    try {
+      const json = await fetchQuery(Boolean(useFreshApi));
       const data = json && json.result ? json.result : {};
       sanityData = {
         settings: data.settings || null,
@@ -1047,6 +1918,7 @@
         rosterChanges: Array.isArray(data.rosterChanges) ? data.rosterChanges : [],
         armoryItems: Array.isArray(data.armoryItems) ? data.armoryItems : []
       };
+      lastFetchTs = Date.now();
 
       applyThemeAndBrand(sanityData.settings);
       applyNavbar(sanityData.settings);
@@ -1055,9 +1927,17 @@
       applyNotifications();
       applyArmory();
       renderUpdates();
-      if (typeof window.renderDataViews === 'function') window.renderDataViews();
+      renderEnhancedMatches();
+      renderEnhancedOverall();
+      updateSyncBar('ok');
+      if (showFeedback) notifyUser('Scores refreshed.', 'ok');
     } catch (err) {
       console.warn('Sanity sync skipped:', err);
+      updateSyncBar('error');
+      if (showFeedback) notifyUser('Refresh failed. Check connection.', 'err');
+    } finally {
+      isFetching = false;
+      scheduleNextPoll();
     }
   }
 
@@ -1065,9 +1945,16 @@
     injectStyles();
     ensureShellElements();
     wrapRenderFunctions();
-    fetchAndApply();
+    fetchAndApply(true, false);
+
     if (countdownTimer) clearInterval(countdownTimer);
     countdownTimer = setInterval(updateCountdowns, 1000);
+
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Date.now() - lastFetchTs > 15000) {
+        fetchAndApply(hasLiveSanityMatch(), false);
+      }
+    });
   }
 
   if (document.readyState === 'loading') {
